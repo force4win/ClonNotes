@@ -1,0 +1,12 @@
+# Compilaciones de Cargo
+/target/
+
+# Notas personales si ClonNotes usa el directorio local
+/notes.json
+/notes.json.tmp
+/notes.corrupt-*.json
+
+# Respaldos de rustfmt y archivos de Windows
+**/*.rs.bk
+Thumbs.db
+Desktop.ini
