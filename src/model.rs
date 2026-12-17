@@ -25,6 +25,13 @@ pub struct Note {
     pub id: Id,
     pub folder: Id,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub image_offsets: std::collections::HashMap<usize, f32>,
+    // Conserva los datos para Ctrl+Z sin guardar imágenes quitadas en disco.
+    #[serde(skip)]
+    pub removed_images: std::collections::HashMap<usize, String>,
     #[serde(default)]
     pub pinned: bool,
     pub created: DateTime<Local>,
@@ -35,13 +42,14 @@ pub struct Note {
 
 impl Note {
     pub fn is_blank(&self) -> bool {
-        self.body.trim().is_empty()
+        self.body.trim().is_empty() && self.images.iter().all(String::is_empty)
     }
 
     /// Líneas con texto, sin marcas de formato.
     fn text_lines(&self) -> impl Iterator<Item = String> + '_ {
         self.body
             .lines()
+            .filter(|l| crate::images::line_index(l).is_none())
             .map(|l| markup::plain(clean_line(l)).trim().to_string())
             .filter(|l| !l.is_empty())
     }
@@ -50,14 +58,18 @@ impl Note {
     pub fn title(&self) -> String {
         self.text_lines()
             .next()
-            .unwrap_or_else(|| "Nota nueva".into())
+            .unwrap_or_else(|| if self.images.iter().all(String::is_empty) { "Nota nueva" } else { "Imagen" }.into())
     }
 
     /// La segunda línea con texto sirve de vista previa.
     pub fn preview(&self) -> String {
         self.text_lines()
             .nth(1)
-            .unwrap_or_else(|| "Sin texto adicional".into())
+            .unwrap_or_else(|| match self.images.iter().filter(|s| !s.is_empty()).count() {
+                0 => "Sin texto adicional".into(),
+                1 => "1 imagen".into(),
+                n => format!("{n} imágenes"),
+            })
     }
 }
 
@@ -95,6 +107,9 @@ impl Default for Store {
                 id: 2,
                 folder: DEFAULT_FOLDER,
                 body: WELCOME.into(),
+                images: Vec::new(),
+                image_offsets: Default::default(),
+                    removed_images: Default::default(),
                 pinned: true,
                 created: now,
                 modified: now,
@@ -152,6 +167,7 @@ impl Store {
         }
         let folder_ids: HashSet<Id> = self.folders.iter().map(|f| f.id).collect();
         for n in &mut self.notes {
+            crate::images::migrate(n);
             if !folder_ids.contains(&n.folder) {
                 n.folder = DEFAULT_FOLDER;
             }

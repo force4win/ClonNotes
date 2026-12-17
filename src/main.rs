@@ -2,6 +2,7 @@
 
 mod app;
 mod editor;
+mod images;
 mod markup;
 mod model;
 mod storage;
@@ -11,6 +12,11 @@ use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
+        #[cfg(windows)]
+        event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::windows::EventLoopBuilderExtWindows;
+            builder.with_msg_hook(images::observe_paste);
+        })),
         viewport: egui::ViewportBuilder::default()
             .with_title("ClonNotes")
             .with_inner_size([1100.0, 700.0])

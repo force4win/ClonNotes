@@ -77,6 +77,11 @@ pub fn layout_job(text: &str, p: &Palette) -> LayoutJob {
     for line in text.split_inclusive('\n') {
         let content = line.trim_end_matches(['\r', '\n']);
 
+        if crate::images::line_index(content).is_some() {
+            job.append(content, 0.0, normal.format(false, false, Color32::TRANSPARENT));
+            job.append(&line[content.len()..], 0.0, normal.format(false, false, p.text));
+            continue;
+        }
         if !title_done && !content.trim().is_empty() {
             title_done = true;
             append_inline(&mut job, line, Base::new(26.0, true, p.text), p);
@@ -119,7 +124,7 @@ fn heading_level(line: &str) -> Option<usize> {
     }
 }
 
-fn char_to_byte(text: &str, char_idx: usize) -> usize {
+pub fn char_to_byte(text: &str, char_idx: usize) -> usize {
     text.char_indices()
         .nth(char_idx)
         .map_or(text.len(), |(b, _)| b)

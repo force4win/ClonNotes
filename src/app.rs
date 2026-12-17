@@ -46,6 +46,7 @@ enum Action {
 }
 
 pub struct NotesApp {
+    gallery: crate::images::Gallery,
     store: Store,
     path: PathBuf,
     can_save: bool,
@@ -73,6 +74,7 @@ impl NotesApp {
         theme::set_mode(&cc.egui_ctx, store.theme);
 
         let mut app = Self {
+            gallery: Default::default(),
             store,
             path,
             can_save: loaded.can_save,
@@ -188,6 +190,9 @@ impl NotesApp {
                     id,
                     folder,
                     body: String::new(),
+                    images: Vec::new(),
+                    image_offsets: Default::default(),
+                    removed_images: Default::default(),
                     pinned: false,
                     created: now,
                     modified: now,
@@ -573,6 +578,9 @@ impl NotesApp {
             .fill(p.editor_bg)
             .inner_margin(Margin::symmetric(32.0, 12.0));
         let mut pending = self.pending_format.take();
+        let shortcut = crate::images::take_paste();
+        let mut paste = false;
+        let mut pasted = false;
         let mut edited = false;
         let selected = self.selected;
         let store = &mut self.store;
@@ -609,6 +617,7 @@ impl NotesApp {
                         if ui.button(pin).clicked() {
                             actions.push(Action::TogglePin(note.id));
                         }
+                        paste = ui.button("Pegar imagen").on_hover_text("Pegar del portapapeles (Ctrl+V en Windows)").clicked();
                         if ui
                             .button("✔  Casilla")
                             .on_hover_text("Convierte la línea en casilla (Ctrl+Shift+L)")
@@ -634,6 +643,25 @@ impl NotesApp {
                     }
                 });
             });
+
+            if !deleted && (paste || (shortcut && ui.memory(|m| m.has_focus(editor_id)))) {
+                match crate::images::read_clipboard() {
+                    Ok(png) => {
+                        let mut state = egui::TextEdit::load_state(ctx, editor_id).unwrap_or_default();
+                        let end = note.body.chars().count();
+                        let (a,b) = state.cursor.char_range().map_or((end,end), |r| (r.primary.index,r.secondary.index));
+                        let next = crate::images::insert(note, png, a, b);
+                        set_cursor(&mut state, next);
+                        state.store(ctx,editor_id);
+                        pasted = true;
+                        ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
+                        ui.memory_mut(|m| m.request_focus(editor_id));
+                        edited = true;
+                    }
+                    Err(arboard::Error::ContentNotAvailable) if !paste => {}
+                    Err(e) => self.status = Some(format!("No se pudo pegar la imagen. {e}")),
+                }
+            }
 
             if let Some(format) = pending.filter(|_| !deleted) {
                 let mut state = egui::TextEdit::load_state(ui.ctx(), editor_id).unwrap_or_default();
@@ -673,8 +701,10 @@ impl NotesApp {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    self.gallery.prepare(ui, note);
                     let mut layouter = |ui: &egui::Ui, text: &str, wrap_width: f32| {
                         let mut job = editor::layout_job(text, theme::of(ui));
+                        self.gallery.reserve(&mut job, wrap_width);
                         job.wrap.max_width = wrap_width;
                         ui.fonts(|f| f.layout_job(job))
                     };
@@ -689,10 +719,30 @@ impl NotesApp {
                         .show(ui);
 
                     let cursor = output.cursor_range.map(|c| c.primary.ccursor.index);
-                    if output.response.changed() {
-                        note.modified = Local::now();
+                    if pasted {
+                        if let Some(range) = output.cursor_range {
+                            let rect = output.galley.pos_from_cursor(&range.primary);
+                            ui.scroll_to_rect(rect.translate(output.galley_pos.to_vec2()), None);
+                        }
+                    }
+                    let moved = self.gallery.show(ui, note, &output, &mut self.status);
+                    let corrected = if edited || output.response.changed() {
+                        crate::images::repair(note, cursor.unwrap_or_default())
+                    } else { None };
+                    if let Some(next) = moved.or(corrected) {
+                        set_cursor(&mut output.state, next);
+                        output.state.clone().store(ctx, editor_id);
+                        output.response.request_focus();
+                        ctx.request_repaint();
                         edited = true;
-                        if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    }
+                    if edited || output.response.changed() {
+                        crate::images::sync(note);
+                        note.modified = Local::now();
+                    }
+                    if output.response.changed() {
+                        edited = true;
+                        if corrected.is_none() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             if let Some(nc) =
                                 cursor.and_then(|c| editor::continue_list(&mut note.body, c))
                             {
